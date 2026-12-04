@@ -65,7 +65,7 @@ namespace {
         }
 
         // Parse signed int Little Endian Base 128
-        std::uint64_t sleb128() {
+        std::int64_t sleb128() {
             std::uint64_t res = 0;
             int shift = 0;
             std::uint8_t byte = 0;
@@ -350,6 +350,96 @@ namespace {
         auto start = std::next(lhs.begin(), lhs_size - rhs_size);
         return std::equal(start, lhs.end(), rhs.begin());
     }
+
+    std::uint64_t parse_eh_frame_pointer_with_base(
+            cursor& cur, std::uint8_t encoding, std::uint64_t base) {
+        switch (encoding & 0x0f) {
+            case DW_EH_PE_absptr: return base + cur.u64();
+            case DW_EH_PE_uleb128: return base + cur.uleb128();
+            case DW_EH_PE_udata2: return base + cur.u16();
+            case DW_EH_PE_udata4: return base + cur.u32();
+            case DW_EH_PE_udata8: return base + cur.u64();
+            case DW_EH_PE_sleb128: return base + cur.sleb128();
+            case DW_EH_PE_sdata2: return base + cur.s16();
+            case DW_EH_PE_sdata4: return base + cur.s32();
+            case DW_EH_PE_sdata8: return base + cur.s64();
+            default: sdb::error::send("Unknown eh_frame pointer encoding");
+        }
+    }
+
+    std::uint64_t parse_eh_frame_pointer(
+            const sdb::elf& elf, cursor& cur, std::uint8_t encoding,
+            std::uint64_t pc, std::uint64_t text_section_start,
+            std::uint64_t data_section_start, std::uint64_t func_start) {
+        std::uint64_t base = 0;
+        switch (encoding & 0x70) {
+            case DW_EH_PE_absptr: break;
+            case DW_EH_PE_pcrel:
+                base = pc; break;
+            case DW_EH_PE_textrel:
+                base = text_section_start; break;
+            case DW_EH_PE_datarel:
+                base = data_section_start; break;
+            case DW_EH_PE_funcrel:
+                base = func_start; break;
+            default: sdb::error::send("Unknown eh_frame pointer encoding");
+        }
+
+        return parse_eh_frame_pointer_with_base(cur, encoding, base);
+    }
+
+    sdb::call_frame_information::common_information_entry parse_cie(cursor cur) {
+        auto start = cur.position();
+        auto length = cur.u32() + 4;
+        auto id = cur.u32();
+        auto version = cur.u8();
+
+        if (!(version == 1 or version == 3 or version == 4)) {
+            sdb::error::send("Invalid CIE version");
+        }
+
+        auto augmentation = cur.string();
+
+        if (!augmentation.empty() and augmentation[0] != 'z') {
+            sdb::error::send("Invalid CIE augmentation");
+        }
+
+        if (version == 4) {
+            auto address_size = cur.u8();
+            auto segment_size = cur.u8();
+            if (address_size != 8)
+                sdb::error::send("Invalid address size");
+            if (segment_size != 0)
+                sdb::error::send("Invalid segment size");
+        }
+
+        auto code_alignment_factor = cur.uleb128();
+        auto data_alignment_factor = cur.sleb128();
+        auto return_address_register = version == 1 ? cur.u8() : cur.uleb128();
+
+        std::uint8_t fde_pointer_encoding = DW_EH_PE_udata8 | DW_EH_PE_absptr;
+        for (auto c : augmentation) {
+            switch (c) {
+                case 'z': cur.uleb128(); break;
+                case 'R': fde_pointer_encoding = cur.u8(); break;
+                case 'L': cur.u8(); break;
+                case 'P': {
+                    auto encoding = cur.u8();
+                    (void)parse_eh_frame_pointer_with_base(cur, encoding, 0);
+                    break;
+                }
+                default:
+                    sdb::error::send("Invalid CIE augmentation");
+            }
+        }
+
+        sdb::span instructions = {
+            cur.position(), start + length
+        };
+        bool fde_has_augmentation = !augmentation.empty();
+        return { length, code_alignment_factor, data_alignment_factor,
+            fde_has_augmentation, fde_pointer_encoding, instructions };
+    }
 }
 
 sdb::range_list::iterator sdb::range_list::begin() const {
@@ -570,6 +660,20 @@ std::string_view sdb::attr::as_string() const {
         default:
             error::send("Invalid string type");
     }
+}
+
+const sdb::call_frame_information::common_information_entry &
+sdb::call_frame_information::get_cie(file_offset at) const {
+    auto offset = at.off();
+    if (cie_map_.count(offset)) {
+        return cie_map_.at(offset);
+    }
+
+    auto section = at.elf_file()->get_section_contents(".eh_frame");
+    cursor cur({ at.elf_file()->file_offset_as_data_pointer(at), section.end() });
+    auto cie = parse_cie(cur);
+    cie_map_.emplace(offset, cie);
+    return cie_map_.at(offset);
 }
 
 sdb::dwarf::dwarf(const elf &parent) : elf_(&parent) {

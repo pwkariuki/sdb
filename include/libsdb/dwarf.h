@@ -263,6 +263,32 @@ namespace sdb {
         std::unique_ptr<line_table> line_table_; // line table
     };
 
+    // Call frame information
+    class call_frame_information {
+    public:
+        struct common_information_entry {
+            std::uint32_t length;
+            std::uint64_t code_alignment_factor;
+            std::int64_t data_alignment_factor;
+            bool fde_has_augmentation;
+            std::uint8_t fde_pointer_encoding;
+            span<const std::byte> instructions;
+        };
+
+        call_frame_information() = delete;
+        call_frame_information(const call_frame_information&) = delete;
+        call_frame_information& operator=(const call_frame_information&) = delete;
+
+        const dwarf& dwarf_info() const { return *dwarf_; }
+
+        const common_information_entry& get_cie(file_offset at) const;
+
+    private:
+        const dwarf* dwarf_;
+        mutable std::unordered_map<std::uint32_t,
+            common_information_entry> cie_map_; // offset in obj file -> CIE
+    };
+
     // Debugger's DWARF parser
     class dwarf {
     public:
