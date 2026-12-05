@@ -263,7 +263,7 @@ namespace sdb {
         std::unique_ptr<line_table> line_table_; // line table
     };
 
-    // Call frame information
+    // Call frame information to unwind the stack
     class call_frame_information {
     public:
         struct common_information_entry {
@@ -281,6 +281,15 @@ namespace sdb {
             file_addr initial_location;
             std::uint64_t address_range;
             span<const std::byte> instructions;
+        };
+
+        struct eh_hdr {
+            const std::byte* start;
+            const std::byte* search_table;
+            std::size_t count;
+            std::uint8_t encoding;
+            call_frame_information* parent;
+            const std::byte* operator[](file_addr address) const;
         };
 
         call_frame_information() = delete;
