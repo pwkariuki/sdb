@@ -440,6 +440,36 @@ namespace {
         return { length, code_alignment_factor, data_alignment_factor,
             fde_has_augmentation, fde_pointer_encoding, instructions };
     }
+
+    sdb::call_frame_information::frame_description_entry
+    parse_fde(const sdb::call_frame_information& cfi, cursor cur) {
+        auto start = cur.position();
+        auto length = cur.u32() + 4;
+        auto elf = cfi.dwarf_info().elf_file();
+        auto current_offset = elf->data_pointer_as_file_offset(cur.position());
+        sdb::file_offset cie_offset{ *elf, current_offset.off() - cur.s32() };
+        auto& cie = cfi.get_cie(cie_offset);
+
+        current_offset = elf->data_pointer_as_file_offset(cur.position());
+        auto text_section_start = elf->get_section_start_address(".text")
+            .value_or(sdb::file_addr{});
+        auto initial_location_addr = parse_eh_frame_pointer(
+            *elf, cur, cie.fde_pointer_encoding, current_offset.off(),
+            text_section_start.addr(), 0, 0);
+        sdb::file_addr initial_location{ *elf, initial_location_addr };
+
+        auto address_range = parse_eh_frame_pointer_with_base(
+            cur, cie.fde_pointer_encoding, 0);
+
+        // skip augmentation data if present
+        if (cie.fde_has_augmentation) {
+            auto augmentation_length = cur.uleb128();
+            cur += augmentation_length;
+        }
+
+        sdb::span instructions = { cur.position(), start + length };
+        return { length, &cie, initial_location, address_range, instructions };
+    }
 }
 
 sdb::range_list::iterator sdb::range_list::begin() const {
