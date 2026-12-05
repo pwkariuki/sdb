@@ -500,6 +500,12 @@ namespace {
             default: sdb::error::send("Invalid pointer encoding");
         }
     }
+
+    std::unique_ptr<sdb::call_frame_information>
+    parse_call_frame_information(sdb::dwarf& dwarf) {
+        auto eh_hdr = parse_eh_hdr(dwarf);
+        return std::make_unique<sdb::call_frame_information>(&dwarf, eh_hdr);
+    }
 }
 
 sdb::range_list::iterator sdb::range_list::begin() const {
@@ -780,6 +786,7 @@ sdb::call_frame_information::get_cie(file_offset at) const {
 
 sdb::dwarf::dwarf(const elf &parent) : elf_(&parent) {
     compile_units_ = parse_compile_units(*this, parent);
+    cfi_ = parse_call_frame_information(*this);
 }
 
 const std::unordered_map<std::uint64_t, sdb::abbrev> &

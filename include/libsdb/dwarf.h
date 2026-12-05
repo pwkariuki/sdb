@@ -296,6 +296,11 @@ namespace sdb {
         call_frame_information(const call_frame_information&) = delete;
         call_frame_information& operator=(const call_frame_information&) = delete;
 
+        call_frame_information(const dwarf* dwarf, eh_hdr hdr)
+            : dwarf_(dwarf), eh_hdr_(hdr) {
+            eh_hdr_.parent = this;
+        }
+
         const dwarf& dwarf_info() const { return *dwarf_; }
 
         const common_information_entry& get_cie(file_offset at) const;
@@ -304,6 +309,7 @@ namespace sdb {
         const dwarf* dwarf_;
         mutable std::unordered_map<std::uint32_t,
             common_information_entry> cie_map_; // offset in obj file -> CIE
+        eh_hdr eh_hdr_;
     };
 
     // Debugger's DWARF parser
@@ -338,6 +344,8 @@ namespace sdb {
         // Return list of DIEs representing the inline function stack at address
         std::vector<die> inline_stack_at_address(file_addr address) const;
 
+        const call_frame_information& cfi() const { return *cfi_; }
+
     private:
         const elf* elf_;
         // Map offsets to the `.debug_abbrev` tables to another map,
@@ -354,6 +362,8 @@ namespace sdb {
             const std::byte* pos; // pointer to beginning of DIE
         };
         mutable std::unordered_multimap<std::string, index_entry> function_index_;
+
+        std::unique_ptr<call_frame_information> cfi_;
     };
 
     // For DIEs that may contain file and line information
